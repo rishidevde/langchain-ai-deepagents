@@ -283,42 +283,32 @@ def extract_command_types(command: str) -> list[str]:  # noqa: C901, PLR0915  # 
 
     command_types: list[str] = []
 
-    # Split by compound operators (&&, ||) and semicolons first,
-    # then by pipes within each segment.
-    compound_segments = re.split(r"&&|\|\||;", command)
+    # Tokenize with shlex punctuation_chars so quoted `;`, `|`, `&&`, `||`
+    # are never split as shell operators.
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    segments: list[list[str]] = []
+    current: list[str] = []
+    try:
+        for token in lexer:
+            if token in {"&&", "||", ";", "|", "&"}:
+                if current:
+                    segments.append(current)
+                    current = []
+            else:
+                current.append(token)
+        if current:
+            segments.append(current)
+    except ValueError:
+        if current:
+            segments.append(current)
 
-    for raw_segment in compound_segments:
-        segment = raw_segment.strip()
-        if not segment:
-            continue
-
-        try:
-            # Split by pipes and process all segments
-            pipe_segments = segment.split("|")
-
-            for raw_pipe_segment in pipe_segments:
-                pipe_segment = raw_pipe_segment.strip()
-                if not pipe_segment:
-                    continue
-
-                # Parse the segment to get the command
-                tokens = shlex.split(pipe_segment)
-                if not tokens:
-                    continue
-
-                base_cmd = tokens[0]
-
-                # Use specific handler if available, otherwise just use base command
-                if base_cmd in command_handlers:
-                    signature = command_handlers[base_cmd](tokens)
-                    command_types.append(signature)
-                else:
-                    # Non-sensitive commands - just use the base command
-                    command_types.append(base_cmd)
-
-        except (ValueError, IndexError):
-            # If parsing fails, skip this segment
-            continue
+    for tokens in segments:
+        base_cmd = tokens[0]
+        if base_cmd in command_handlers:
+            command_types.append(command_handlers[base_cmd](tokens))
+        else:
+            command_types.append(base_cmd)
 
     return command_types
 

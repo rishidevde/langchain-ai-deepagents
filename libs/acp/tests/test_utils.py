@@ -58,3 +58,13 @@ def test_convert_embedded_resource_block_to_content_blocks_text() -> None:
     )
     out = convert_embedded_resource_block_to_content_blocks(block)
     assert out == [{"type": "text", "text": "[Embedded text/plain resource: hello"}]
+
+
+def test_extract_command_types_preserves_commands_with_quoted_operators() -> None:
+    """Quoted `;`, `|`, `&&`, and `||` must not split or drop commands."""
+    from deepagents_acp.utils import extract_command_types
+
+    assert extract_command_types("ls -la && python -c 'print(1;2)'") == ["ls", "python -c"]
+    assert extract_command_types("ls -la | python -c 'print(1|2)'") == ["ls", "python -c"]
+    assert extract_command_types("ls -la && python -c 'print(1&&2)'") == ["ls", "python -c"]
+    assert extract_command_types('echo "a;b|c&&d" || npm run build') == ["echo", "npm run build"]
