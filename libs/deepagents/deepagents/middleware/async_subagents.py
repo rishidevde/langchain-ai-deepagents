@@ -1564,7 +1564,7 @@ def _check_event(task: AsyncTask, run: Run, thread: Thread | None, status: str) 
     if status == "success":
         details["result"] = result["result"]
     if status == "error":
-        details["error"] = "The subagent failed."
+        details["error"] = result["error"]
     return _event(task["task_id"], task["agent_name"], status, run.get("run_id", task["run_id"]), **details)
 
 
