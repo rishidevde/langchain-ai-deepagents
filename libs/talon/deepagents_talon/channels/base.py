@@ -229,8 +229,12 @@ def chunk_text(text: str, *, limit: int = MAX_TEXT_CHARS) -> list[str]:
     while len(remaining) > limit:
         split = _split_index(remaining, limit)
         chunk = remaining[:split].rstrip()
-        chunks.append(chunk or remaining[:limit])
-        remaining = remaining[split:].lstrip()
+        if chunk:
+            chunks.append(chunk)
+            remaining = remaining[split:].lstrip()
+        else:
+            chunks.append(remaining[:limit])
+            remaining = remaining[limit:].lstrip()
     if remaining:
         chunks.append(remaining)
     return chunks

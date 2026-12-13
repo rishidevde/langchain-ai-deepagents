@@ -116,6 +116,11 @@ def test_chunk_text_prefers_word_boundaries() -> None:
     assert chunk_text("abcdefghijk", limit=4) == ["abcd", "efgh", "ijk"]
 
 
+def test_chunk_text_does_not_duplicate_on_leading_whitespace() -> None:
+    assert chunk_text("     hello world", limit=8) == ["     hel", "lo world"]
+    assert chunk_text("          hello world", limit=8) == ["        ", "hello", "world"]
+
+
 def test_validate_media_accepts_matching_image(tmp_path: Path) -> None:
     path = tmp_path / "image.png"
     path.write_bytes(b"not-really-a-png")
