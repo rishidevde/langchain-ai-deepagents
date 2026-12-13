@@ -102,6 +102,12 @@ def _read_file_original_path(msg: ToolMessage, tc_index: dict[str, dict[str, Any
     return path if isinstance(path, str) and path else None
 
 
+def _is_already_evicted(msg: ToolMessage, large_tool_results_prefix: str) -> bool:
+    """Return whether `msg` is already an evicted-result stub under `large_tool_results_prefix`."""
+    text = _extract_text_from_message(msg)
+    return text.startswith("Tool result too large, the result of this tool call ") and f"{large_tool_results_prefix}/" in text
+
+
 def _clip_one_tail_message(
     msg: ToolMessage,
     tc_index: dict[str, dict[str, Any]],
@@ -109,6 +115,8 @@ def _clip_one_tail_message(
     large_tool_results_prefix: str,
 ) -> ToolMessage | None:
     """Apply the appropriate per-TM clip: read_file slice vs generic eviction."""
+    if _is_already_evicted(msg, large_tool_results_prefix):
+        return None
     original_path = _read_file_original_path(msg, tc_index)
     if original_path is not None:
         return _slice_read_file_tm(msg, original_path)
@@ -122,6 +130,8 @@ async def _aclip_one_tail_message(
     large_tool_results_prefix: str,
 ) -> ToolMessage | None:
     """Async variant of `_clip_one_tail_message`."""
+    if _is_already_evicted(msg, large_tool_results_prefix):
+        return None
     original_path = _read_file_original_path(msg, tc_index)
     if original_path is not None:
         return _slice_read_file_tm(msg, original_path)
