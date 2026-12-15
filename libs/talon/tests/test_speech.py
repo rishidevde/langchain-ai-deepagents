@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 from unittest.mock import Mock
 
 import pytest
@@ -173,3 +173,84 @@ def test_local_pipeline_uses_talon_home_cache(tmp_path: Path, monkeypatch) -> No
         loader.from_pretrained.assert_called_once_with(
             download.return_value, local_files_only=True, trust_remote_code=False
         )
+
+
+def _install_fake_openai(
+    monkeypatch,
+    *,
+    response_text: str | None = None,
+    error: Exception | None = None,
+) -> list[object]:
+    clients: list[object] = []
+
+    class _FakeAsyncOpenAI:
+        def __init__(self) -> None:
+            self.entered = False
+            self.exited = False
+            self.audio = SimpleNamespace(
+                transcriptions=SimpleNamespace(create=self._create),
+            )
+            clients.append(self)
+
+        async def _create(self, *, model: str, file: object) -> object:
+            assert model == "gpt-4o-transcribe"
+            assert hasattr(file, "read")
+            if error is not None:
+                raise error
+            return SimpleNamespace(text=response_text)
+
+        async def __aenter__(self) -> Self:
+            self.entered = True
+            return self
+
+        async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+            self.exited = True
+
+    monkeypatch.setattr(
+        speech.importlib,
+        "import_module",
+        lambda name: SimpleNamespace(AsyncOpenAI=_FakeAsyncOpenAI) if name == "openai" else None,
+    )
+    return clients
+
+
+@pytest.mark.parametrize(
+    ("response_text", "expected"),
+    [("hello world", "hello world"), ("", None), (None, None)],
+)
+async def test_openai_transcriber_closes_client_on_completion(
+    tmp_path: Path, monkeypatch, response_text: str | None, expected: str | None
+) -> None:
+    audio_path = tmp_path / "voice.ogg"
+    audio_path.write_bytes(b"OggS")
+    clients = _install_fake_openai(monkeypatch, response_text=response_text)
+    message = ChannelMessage(
+        conversation_id="chat",
+        text="",
+        metadata={"voice_path": str(audio_path)},
+    )
+
+    result = await OpenAIVoiceTranscriber(model="gpt-4o-transcribe").transcribe(message)
+
+    assert result == expected
+    assert len(clients) == 1
+    assert getattr(clients[0], "entered", False) is True
+    assert getattr(clients[0], "exited", False) is True
+
+
+async def test_openai_transcriber_closes_client_on_api_error(tmp_path: Path, monkeypatch) -> None:
+    audio_path = tmp_path / "voice.ogg"
+    audio_path.write_bytes(b"OggS")
+    clients = _install_fake_openai(monkeypatch, error=RuntimeError("upstream failure"))
+    message = ChannelMessage(
+        conversation_id="chat",
+        text="",
+        metadata={"voice_path": str(audio_path)},
+    )
+
+    with pytest.raises(RuntimeError, match="upstream failure"):
+        await OpenAIVoiceTranscriber(model="gpt-4o-transcribe").transcribe(message)
+
+    assert len(clients) == 1
+    assert getattr(clients[0], "entered", False) is True
+    assert getattr(clients[0], "exited", False) is True

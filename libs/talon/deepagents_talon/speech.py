@@ -123,9 +123,9 @@ class OpenAIVoiceTranscriber:
             logger.warning("Voice transcription skipped because media file is missing: %s", path)
             return None
 
-        client = module.AsyncOpenAI()
-        with path.open("rb") as audio:
-            transcript = await client.audio.transcriptions.create(model=self.model, file=audio)
+        async with module.AsyncOpenAI() as client:
+            with path.open("rb") as audio:
+                transcript = await client.audio.transcriptions.create(model=self.model, file=audio)
         text = getattr(transcript, "text", None)
         return text if isinstance(text, str) and text else None
 
