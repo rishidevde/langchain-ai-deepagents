@@ -598,6 +598,76 @@ async def test_acp_agent_load_session_replays_tool_calls() -> None:
     assert tool_updates[1].status == "completed"
 
 
+async def test_acp_agent_handles_malformed_execute_and_edit_tool_args() -> None:
+    """Non-dict or non-string tool args must not crash start, streaming, or replay."""
+    server = AgentServerACP(agent=lambda _ctx: None)  # type: ignore[arg-type, return-value]
+    client = FakeACPClient()
+    server.on_connect(client)  # type: ignore[arg-type]
+
+    exec_start = server._create_tool_call_start("tc_exec", "execute", {"command": ["ls"]})
+    assert exec_start.title == "['ls']"
+
+    edit_start = server._create_tool_call_start(
+        "tc_edit",
+        "edit_file",
+        {"file_path": ["a.py"], "old_string": "a", "new_string": "b"},
+    )
+    assert edit_start.content is None
+
+    active: dict[str, dict[str, Any]] = {"tc_exec": {"name": "execute", "args": ["ls"]}}
+    await server._replay_tool_message(
+        "s1",
+        ToolMessage(content="ok", tool_call_id="tc_exec", name="execute"),
+        active,
+    )
+
+    class StreamGraph:
+        checkpointer = MemorySaver()
+
+        @staticmethod
+        async def astream(*_args: Any, **_kwargs: Any):
+            yield (
+                (),
+                "messages",
+                (
+                    AIMessageChunk(
+                        content="",
+                        tool_call_chunks=[
+                            {"id": "tc_live", "name": "execute", "args": '["ls"]', "index": 0}
+                        ],
+                    ),
+                    {},
+                ),
+            )
+            yield (
+                (),
+                "messages",
+                (ToolMessage(content="done", tool_call_id="tc_live", name="execute"), {}),
+            )
+            yield ((), "messages", (AIMessage(content="Finished."), {}))
+
+        @staticmethod
+        async def aget_state(_config: Any):
+            class State:
+                interrupts = ()
+                next = ()
+
+            return State()
+
+    live_server = AgentServerACP(agent=lambda _ctx: StreamGraph())  # type: ignore[arg-type, return-value]
+    live_client = FakeACPClient()
+    live_server.on_connect(live_client)  # type: ignore[arg-type]
+    session = await live_server.new_session(cwd="/tmp", mcp_servers=[])
+    resp = await live_server.prompt([], session_id=session.session_id)
+    assert resp.stop_reason == "end_turn"
+    assert any(
+        e["type"] == "session_update"
+        and getattr(e["update"], "tool_call_id", None) == "tc_live"
+        and getattr(e["update"], "session_update", None) == "tool_call_update"
+        for e in live_client.events
+    )
+
+
 async def test_acp_agent_load_session_replays_compacted_messages() -> None:
     checkpointer = MemorySaver()
     graph = _persistent_graph(checkpointer)

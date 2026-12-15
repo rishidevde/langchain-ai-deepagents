@@ -91,6 +91,16 @@ _ACP_MODEL_METADATA_KEY = "acp_model"
 _ACP_SESSION_METADATA_KEY = "acp_session"
 
 
+def _extract_execute_command(tool_args: object) -> str:
+    """Return the command string from raw `execute` tool arguments, or `""`."""
+    if not isinstance(tool_args, dict):
+        return ""
+    command = tool_args.get("command")
+    if isinstance(command, str):
+        return command
+    return "" if command is None else str(command)
+
+
 def _normalize_new_session_args(
     additional_directories: list[str] | list[McpServer] | None,
     mcp_servers: list[McpServer] | None,
@@ -666,7 +676,7 @@ class AgentServerACP(ACPAgent):
                         pass
 
     def _create_tool_call_start(
-        self, tool_id: str, tool_name: str, tool_args: dict[str, Any]
+        self, tool_id: str, tool_name: str, tool_args: Any
     ) -> ToolCallStart:
         """Create a tool call update based on tool type and arguments."""
         kind_map: dict[str, ToolKind] = {
@@ -698,8 +708,15 @@ class AgentServerACP(ACPAgent):
             new_string = tool_args.get("new_string", "")
             title = f"Edit `{path}`" if path else tool_name
 
-            # Only create diff if we have both old and new strings
-            if path and old_string and new_string:
+            # Only create diff if we have string path, old_string, and new_string
+            if (
+                isinstance(path, str)
+                and path
+                and isinstance(old_string, str)
+                and old_string
+                and isinstance(new_string, str)
+                and new_string
+            ):
                 diff_content = FileEditToolCallContent(
                     type="diff",
                     path=path,
@@ -737,7 +754,7 @@ class AgentServerACP(ACPAgent):
                 raw_input=tool_args,
             )
         if tool_name == "execute" and isinstance(tool_args, dict):
-            command = tool_args.get("command", "")
+            command = _extract_execute_command(tool_args)
             return ToolCallStart(
                 session_update="tool_call",
                 tool_call_id=tool_id,
@@ -913,7 +930,7 @@ class AgentServerACP(ACPAgent):
         )
         if tool_info["name"] == "execute":
             content = format_execute_result(
-                command=str(tool_info["args"].get("command", "")),
+                command=_extract_execute_command(tool_info.get("args")),
                 result=content,
             )
         await self._conn.session_update(
@@ -1099,10 +1116,9 @@ class AgentServerACP(ACPAgent):
 
                         # Format execute tool results specially
                         if tool_name == "execute":
-                            tool_args = tool_info.get("args", {})
-                            command = tool_args.get("command", "")
                             formatted_content = format_execute_result(
-                                command=command, result=str(content)
+                                command=_extract_execute_command(tool_info.get("args")),
+                                result=str(content),
                             )
                         else:
                             formatted_content = str(content)
@@ -1197,13 +1213,17 @@ class AgentServerACP(ACPAgent):
                 interrupt_value = interrupt.value
 
                 # Extract action requests from interrupt_value
-                action_requests = []
-                if isinstance(interrupt_value, dict):
-                    # Deep Agents wraps tool calls in action_requests
-                    action_requests = interrupt_value.get("action_requests", [])
+                raw_actions = (
+                    interrupt_value.get("action_requests", [])
+                    if isinstance(interrupt_value, dict)
+                    else []
+                )
+                action_requests = raw_actions if isinstance(raw_actions, list) else []
 
                 # Process each action request
                 for action in action_requests:
+                    if not isinstance(action, dict):
+                        continue
                     tool_name = action.get("name", "tool")
                     tool_args = action.get("args", {})
 
@@ -1254,7 +1274,7 @@ class AgentServerACP(ACPAgent):
                         file_path = tool_args.get("file_path", "file")
                         title = f"Write `{file_path}`"
                     elif tool_name == "execute" and isinstance(tool_args, dict):
-                        command = tool_args.get("command", "")
+                        command = _extract_execute_command(tool_args)
                         title = f"Execute: `{command}`" if command else "Execute command"
                     else:
                         title = tool_name
