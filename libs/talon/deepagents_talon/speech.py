@@ -241,10 +241,7 @@ def _transcribe_local_sync(path: Path, *, model: str, device: str, config: Talon
         return ""
     finally:
         if wav_path is not None:
-            try:
-                wav_path.unlink(missing_ok=True)
-            except OSError:
-                logger.debug("Could not delete temporary voice transcription file: %s", wav_path)
+            _discard_temp_file(wav_path)
 
 
 def _run_local_pipeline(path: Path, *, model: str, device: str, config: TalonConfig) -> str:
@@ -313,10 +310,24 @@ def _pipeline_text(result: object) -> str:
     return text.strip() if isinstance(text, str) else str(result).strip()
 
 
+def _discard_temp_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("Could not delete temporary voice transcription file: %s", path)
+
+
 def _convert_to_wav(path: Path) -> Path:
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp_path = tmp.name
-    output = Path(tmp_path)
+        output = Path(tmp.name)
+    try:
+        return _run_ffmpeg(path, output)
+    except BaseException:
+        _discard_temp_file(output)
+        raise
+
+
+def _run_ffmpeg(path: Path, output: Path) -> Path:
     try:
         proc = subprocess.run(  # noqa: S603  # ffmpeg receives local media paths only
             [  # noqa: S607  # use ffmpeg from PATH, matching the local example workflow

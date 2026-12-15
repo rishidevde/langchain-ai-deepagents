@@ -1,3 +1,5 @@
+import subprocess
+import tempfile
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -148,6 +150,55 @@ async def test_transcribe_voice_message_ignores_plain_document() -> None:
 
     assert updated == message
     assert transcriber.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (FileNotFoundError("ffmpeg"), "ffmpeg not found on PATH"),
+        (subprocess.TimeoutExpired("ffmpeg", 120), "ffmpeg timed out"),
+        (
+            subprocess.CompletedProcess(
+                args=["ffmpeg"], returncode=1, stdout=b"", stderr=b"invalid data"
+            ),
+            "ffmpeg conversion failed with exit code 1",
+        ),
+    ],
+)
+def test_convert_to_wav_cleans_up_temp_file_on_failure(
+    tmp_path: Path, monkeypatch, result, message: str
+) -> None:
+    source = tmp_path / "voice.ogg"
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        speech.subprocess,
+        "run",
+        Mock(side_effect=result)
+        if isinstance(result, BaseException)
+        else Mock(return_value=result),
+    )
+
+    with pytest.raises(RuntimeError, match=message):
+        speech._convert_to_wav(source)
+
+    assert list(tmp_path.glob("*.wav")) == []
+
+
+def test_convert_to_wav_returns_output_on_success(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "voice.ogg"
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        speech.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess(args=["ffmpeg"], returncode=0)),
+    )
+
+    output = speech._convert_to_wav(source)
+
+    assert output.exists()
+    assert output.parent == tmp_path
 
 
 def test_local_pipeline_uses_talon_home_cache(tmp_path: Path, monkeypatch) -> None:
