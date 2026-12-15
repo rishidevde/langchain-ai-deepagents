@@ -1692,3 +1692,141 @@ def test_build_config_options_empty_models_list_omits_entry() -> None:
     options = agent._build_config_options("session-1")
 
     assert options == []
+
+
+@pytest.mark.parametrize(
+    ("raw_todos", "expected"),
+    [
+        (None, []),
+        ("not-a-list", []),
+        (
+            [
+                "str-entry",
+                None,
+                {"content": 123, "status": ["invalid"]},
+                {"content": None, "status": "completed"},
+                {"content": "active", "status": "in_progress"},
+            ],
+            [
+                ("123", "pending"),
+                ("", "completed"),
+                ("active", "in_progress"),
+            ],
+        ),
+    ],
+)
+async def test_handle_todo_update_normalizes_malformed_todos(
+    raw_todos: object,
+    expected: list[tuple[str, str]],
+) -> None:
+    """Malformed todo payloads must be normalized rather than crashing."""
+    agent = _make_server(with_modes=False, with_models=False)
+    client = FakeACPClient(permission_outcomes=[])
+    agent.on_connect(client)  # type: ignore[arg-type]
+
+    await agent._handle_todo_update("session-1", raw_todos, log_plan=True)
+
+    plan_updates = [
+        e["update"]
+        for e in client.events
+        if e["type"] == "session_update" and getattr(e["update"], "session_update", None) == "plan"
+    ]
+    assert len(plan_updates) == 1
+    assert [(entry.content, entry.status) for entry in plan_updates[0].entries] == expected
+    assert agent._all_tasks_completed(raw_todos) is (
+        not expected or all(status == "completed" for _, status in expected)
+    )
+
+
+@pytest.mark.parametrize(
+    "malformed_todos",
+    [
+        None,
+        ["research"],
+        [{"content": 123, "status": "invalid"}],
+    ],
+)
+async def test_acp_agent_prompt_handles_malformed_write_todos_args(
+    malformed_todos: object,
+) -> None:
+    """Streamed malformed write_todos args must not crash AgentServerACP.prompt()."""
+    model = GenericFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "write_todos",
+                            "args": {"todos": malformed_todos},
+                            "id": "call_1",
+                            "type": "tool_call",
+                        }
+                    ],
+                ),
+                AIMessage(content="done"),
+            ]
+        ),
+        stream_delimiter=None,
+    )
+    graph = create_deep_agent(model=model, checkpointer=MemorySaver())
+    agent = AgentServerACP(agent=graph)
+    client = FakeACPClient(permission_outcomes=[])
+    agent.on_connect(client)  # type: ignore[arg-type]
+
+    session = await agent.new_session(cwd="/tmp", mcp_servers=[])
+    resp = await agent.prompt(
+        [TextContentBlock(type="text", text="hi")], session_id=session.session_id
+    )
+    assert resp.stop_reason == "end_turn"
+
+
+async def test_acp_agent_hitl_handles_malformed_write_todos_interrupt() -> None:
+    """HITL permission handling and session plan caching survive malformed write_todos args."""
+    from types import SimpleNamespace
+
+    from langgraph.types import Interrupt
+
+    agent = _make_server(with_modes=False, with_models=False)
+    client = FakeACPClient(permission_outcomes=["approve", "approve"])
+    agent.on_connect(client)  # type: ignore[arg-type]
+
+    dummy_state = SimpleNamespace(next=(), interrupts=())
+    decisions = await agent._handle_interrupts(
+        current_state=dummy_state,  # type: ignore[arg-type]
+        session_id="session-1",
+        pending_interrupts=[
+            Interrupt(
+                id="call_1",
+                value={
+                    "action_requests": [
+                        {"name": "write_todos", "args": "not-a-dict"},
+                        {
+                            "name": "write_todos",
+                            "args": {"todos": ["bad", {"content": 99, "status": "in_progress"}]},
+                        },
+                    ]
+                },
+            )
+        ],
+    )
+    assert decisions == [{"type": "approve"}, {"type": "approve"}]
+    assert agent._session_plans["session-1"] == [{"content": "99", "status": "in_progress"}]
+
+    # Subsequent update when existing plan is not completed should auto-approve cleanly
+    auto_decisions = await agent._handle_interrupts(
+        current_state=dummy_state,  # type: ignore[arg-type]
+        session_id="session-1",
+        pending_interrupts=[
+            Interrupt(
+                id="call_2",
+                value={
+                    "action_requests": [
+                        {"name": "write_todos", "args": {"todos": None}},
+                    ]
+                },
+            )
+        ],
+    )
+    assert auto_decisions == [{"type": "approve"}]
+    assert agent._session_plans["session-1"] == []

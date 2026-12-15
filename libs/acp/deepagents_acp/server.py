@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeAlias, TypeGuard
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypedDict, TypeGuard
 from uuid import uuid4
 
 from acp import (
@@ -89,6 +89,59 @@ _MCP_SERVER_TYPES = (HttpMcpServer, SseMcpServer, AcpMcpServer, McpServerStdio)
 _ACP_MODE_METADATA_KEY = "acp_mode"
 _ACP_MODEL_METADATA_KEY = "acp_model"
 _ACP_SESSION_METADATA_KEY = "acp_session"
+
+_TodoStatus: TypeAlias = Literal["pending", "in_progress", "completed"]
+
+
+class _TodoItem(TypedDict):
+    """Normalized representation of an ACP todo item."""
+
+    content: str
+    status: _TodoStatus
+
+
+def _normalize_todo_status(status: object) -> _TodoStatus:
+    """Return a valid ACP plan status string, defaulting to `'pending'`."""
+    if status == "in_progress":
+        return "in_progress"
+    if status == "completed":
+        return "completed"
+    return "pending"
+
+
+def _normalize_todos(todos: object) -> list[_TodoItem]:
+    """Normalize raw `todos` payloads into valid content/status dicts."""
+    if not isinstance(todos, list):
+        return []
+    normalized: list[_TodoItem] = []
+    for todo in todos:
+        if not isinstance(todo, dict):
+            continue
+        raw_content = todo.get("content")
+        content = (
+            raw_content
+            if isinstance(raw_content, str)
+            else ("" if raw_content is None else str(raw_content))
+        )
+        normalized.append(
+            {"content": content, "status": _normalize_todo_status(todo.get("status"))}
+        )
+    return normalized
+
+
+def _extract_todos_from_args(tool_args: object) -> list[_TodoItem]:
+    """Extract normalized todo items from raw `write_todos` tool arguments."""
+    if not isinstance(tool_args, dict):
+        return []
+    return _normalize_todos(tool_args.get("todos"))
+
+
+def _format_plan_text(todos: Sequence[_TodoItem]) -> str:
+    """Format normalized todo items as a markdown plan message."""
+    plan_text = "## Plan\n\n"
+    for i, todo in enumerate(todos, 1):
+        plan_text += f"{i}. {todo['content']}\n"
+    return plan_text
 
 
 def _normalize_new_session_args(
@@ -263,7 +316,7 @@ class AgentServerACP(ACPAgent):
         self._session_mode_states: dict[str, SessionModeState] = {}
         self._session_models: dict[str, str] = {}  # Track current model per session
         self._cancelled_sessions: set[str] = set()  # Session ids with a pending cancel
-        self._session_plans: dict[str, list[dict[str, Any]]] = {}
+        self._session_plans: dict[str, list[_TodoItem]] = {}
         self._session_cwds: dict[str, str] = {}
         self._session_mcp_servers: dict[str, list[McpServer]] = {}
         self._allowed_command_types: dict[
@@ -512,19 +565,20 @@ class AgentServerACP(ACPAgent):
         )
         await self._conn.session_update(session_id=session_id, update=update, source="DeepAgent")
 
-    def _all_tasks_completed(self, plan: list[dict[str, Any]]) -> bool:
+    def _all_tasks_completed(self, plan: object) -> bool:
         """Check if all tasks in a plan are completed.
 
         Args:
-            plan: List of todo dictionaries
+            plan: Raw or normalized todo list.
 
         Returns:
             True if all tasks have status 'completed', False otherwise
         """
-        if not plan:
+        normalized = _normalize_todos(plan)
+        if not normalized:
             return True
 
-        return all(todo.get("status") == "completed" for todo in plan)
+        return all(todo["status"] == "completed" for todo in normalized)
 
     async def _clear_plan(self, session_id: str) -> None:
         """Clear the plan by sending an empty plan update.
@@ -547,7 +601,7 @@ class AgentServerACP(ACPAgent):
     async def _handle_todo_update(
         self,
         session_id: str,
-        todos: list[dict[str, Any]],
+        todos: object,
         *,
         log_plan: bool = True,
     ) -> None:
@@ -555,27 +609,18 @@ class AgentServerACP(ACPAgent):
 
         Args:
             session_id: The session ID
-            todos: List of todo dictionaries with 'content' and 'status' fields
+            todos: Raw todo list payload from tool arguments or state updates
             log_plan: Whether to log the plan as a visible text message
         """
-        # Convert todos to PlanEntry objects
-        entries = []
-        for todo in todos:
-            # Extract fields from todo dict
-            content = todo.get("content", "")
-            status = todo.get("status", "pending")
-
-            # Validate and cast status to PlanEntryStatus
-            if status not in ("pending", "in_progress", "completed"):
-                status = "pending"
-
-            # Create PlanEntry with default priority of "medium"
-            entry = PlanEntry(
-                content=content,
-                status=status,
+        normalized = _normalize_todos(todos)
+        entries = [
+            PlanEntry(
+                content=todo["content"],
+                status=todo["status"],
                 priority="medium",
             )
-            entries.append(entry)
+            for todo in normalized
+        ]
 
         # Send plan update notification
         update = AgentPlanUpdate(
@@ -590,12 +635,7 @@ class AgentServerACP(ACPAgent):
 
         # Optionally send a visible text message showing the plan
         if log_plan:
-            plan_text = "## Plan\n\n"
-            for i, todo in enumerate(todos, 1):
-                content = todo.get("content", "")
-                plan_text += f"{i}. {content}\n"
-
-            await self._log_text(session_id=session_id, text=plan_text)
+            await self._log_text(session_id=session_id, text=_format_plan_text(normalized))
 
     async def _process_tool_call_chunks(
         self,
@@ -659,9 +699,12 @@ class AgentServerACP(ACPAgent):
                         )
 
                         # If this is write_todos, send the plan update immediately
-                        if tool_name == "write_todos" and isinstance(tool_args, dict):
-                            todos = tool_args.get("todos", [])
-                            await self._handle_todo_update(session_id, todos, log_plan=False)
+                        if tool_name == "write_todos":
+                            await self._handle_todo_update(
+                                session_id,
+                                _extract_todos_from_args(tool_args),
+                                log_plan=False,
+                            )
                     except json.JSONDecodeError:
                         pass
 
@@ -894,7 +937,7 @@ class AgentServerACP(ACPAgent):
             if tool_name == "write_todos":
                 await self._handle_todo_update(
                     session_id,
-                    tool_args.get("todos", []),
+                    _extract_todos_from_args(tool_args),
                     log_plan=False,
                 )
 
@@ -1072,7 +1115,7 @@ class AgentServerACP(ACPAgent):
 
                     for node_name, update in updates.items():
                         if node_name == "tools" and isinstance(update, dict) and "todos" in update:
-                            todos = update.get("todos", [])
+                            todos = _normalize_todos(update.get("todos"))
                             if todos:
                                 await self._handle_todo_update(session_id, todos, log_plan=False)
 
@@ -1209,7 +1252,7 @@ class AgentServerACP(ACPAgent):
 
                     # Check if this is write_todos - auto-approve updates to existing plan
                     if tool_name == "write_todos" and isinstance(tool_args, dict):
-                        new_todos = tool_args.get("todos", [])
+                        new_todos = _extract_todos_from_args(tool_args)
 
                         # Auto-approve if there's an existing plan that's not fully completed
                         if session_id in self._session_plans:
@@ -1241,12 +1284,8 @@ class AgentServerACP(ACPAgent):
                     if tool_name == "write_todos":
                         title = "Review Plan"
                         # Log the plan text when requesting approval
-                        todos = tool_args.get("todos", [])
-                        plan_text = "## Plan\n\n"
-                        for i, todo in enumerate(todos, 1):
-                            content = todo.get("content", "")
-                            plan_text += f"{i}. {content}\n"
-                        await self._log_text(session_id=session_id, text=plan_text)
+                        todos = _extract_todos_from_args(tool_args)
+                        await self._log_text(session_id=session_id, text=_format_plan_text(todos))
                     elif tool_name == "edit_file" and isinstance(tool_args, dict):
                         file_path = tool_args.get("file_path", "file")
                         title = f"Edit `{file_path}`"
@@ -1324,7 +1363,7 @@ class AgentServerACP(ACPAgent):
                             )
                         elif tool_name == "write_todos" and decision_type == "approve":
                             # Store the approved plan for future comparisons
-                            self._session_plans[session_id] = tool_args.get("todos", [])
+                            self._session_plans[session_id] = _extract_todos_from_args(tool_args)
                             user_decisions.append({"type": decision_type})
                         else:
                             user_decisions.append({"type": decision_type})
