@@ -430,7 +430,7 @@ def cached_release_requires_prereleases(version: str | None) -> bool | None:
             return None
         pins = [_canonical_prerelease_pin(pin) for pin in cached]
         return bool(pins) if all(pin is not None for pin in pins) else None
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug("Failed to read cached release pre-release pins", exc_info=True)
         return None
 
@@ -474,7 +474,7 @@ def get_cached_update_available() -> tuple[bool, str | None]:
         if not isinstance(value, str):
             return False, None
         return _parse_version(value) > installed, value
-    except OSError, json.JSONDecodeError, TypeError, InvalidVersion:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, InvalidVersion:
         logger.debug("Failed to read cache-only update answer", exc_info=True)
         return False, None
 
@@ -509,7 +509,7 @@ def get_last_update_check_time() -> float | None:
         if not isinstance(data, dict):
             return None
         checked_at = data.get("checked_at")
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug("Failed to read last update check time", exc_info=True)
         return None
     return _coerce_checked_at(checked_at)
@@ -681,7 +681,7 @@ def _write_release_prerelease_pins(version: str, pins: Sequence[str]) -> None:
         data[_RELEASE_PRERELEASE_PINS_KEY] = values
         data.setdefault("checked_at", time.time())
         _atomic_write_cache(data)
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug(
             "Failed to write release pre-release pins cache",
             exc_info=True,
@@ -751,7 +751,7 @@ def get_latest_version(
             )
             if fresh and cache_key in data and has_installed_release_time:
                 return cached_version
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug("Failed to read update-check cache", exc_info=True)
 
     try:
@@ -807,7 +807,7 @@ def get_latest_version(
                 cached_pins = existing.get(_RELEASE_PRERELEASE_PINS_KEY)
                 if isinstance(cached_pins, dict):
                     prerelease_pins = cached_pins
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug(
             "Failed to read cached pre-release pins before refresh", exc_info=True
         )
@@ -889,7 +889,7 @@ def release_prerelease_pins(
                                 revalidated.add(pin)
                         if len(revalidated) == len(cached):
                             return sorted(revalidated)
-    except OSError, json.JSONDecodeError, TypeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError:
         logger.debug(
             "Failed to read release pre-release pins cache",
             exc_info=True,
@@ -1019,7 +1019,7 @@ def get_release_time(version: str | None) -> str | None:
                     value = times.get(version)
                     if isinstance(value, str):
                         return value
-    except OSError, json.JSONDecodeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         logger.debug("Failed to read release_times from cache", exc_info=True)
     return None
 
@@ -1162,7 +1162,7 @@ def get_sdk_release_time(
                     cached = times.get(version)
                     if isinstance(cached, str):
                         return cached
-    except OSError, json.JSONDecodeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         logger.debug("Failed to read sdk release_times from cache", exc_info=True)
 
     try:
@@ -1206,7 +1206,7 @@ def _write_sdk_release_time(version: str, iso: str) -> None:
     if CACHE_FILE.exists():
         try:
             raw = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except UnicodeDecodeError, json.JSONDecodeError:
             logger.warning(
                 "SDK release-time cache is corrupt; overwriting", exc_info=True
             )
@@ -1268,7 +1268,7 @@ def _read_update_state() -> dict[str, object]:
             raw = json.loads(UPDATE_STATE_FILE.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 return raw
-    except OSError, json.JSONDecodeError:
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         logger.debug("Failed to read update state file", exc_info=True)
     return {}
 
@@ -3585,7 +3585,7 @@ def _uv_tool_receipt_data(tool_root: Path | None = None) -> dict[str, Any]:
     except FileNotFoundError as exc:
         msg = f"uv tool receipt not found at {receipt_path}"
         raise ToolRequirementIntrospectionError(msg) from exc
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         msg = f"Could not read uv tool receipt at {receipt_path}: {exc}"
         raise ToolRequirementIntrospectionError(msg) from exc
 

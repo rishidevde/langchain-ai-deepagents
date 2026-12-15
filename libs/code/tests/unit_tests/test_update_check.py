@@ -410,6 +410,24 @@ class TestGetLatestVersion:
 
         assert result == "3.0.0"
 
+    def test_non_utf8_cache_and_state_fail_soft(self, cache_file, tmp_path) -> None:
+        """Non-UTF-8 cache and state files fail soft across cache-only readers."""
+        cache_file.write_bytes(b'{"version": "\xff\xfe"}')
+        state_file = tmp_path / "update_state.json"
+        state_file.write_bytes(b"\xff\xfe")
+
+        with patch("deepagents_code.update_check.UPDATE_STATE_FILE", state_file):
+            assert get_cached_update_available() == (False, None)
+            assert get_last_update_check_time() is None
+            assert get_release_time("1.0.0") is None
+            assert cached_release_requires_prereleases("1.0.0") is None
+            assert get_seen_version() is None
+            assert should_notify_update("99.0.0") is True
+
+        with patch("requests.get", return_value=_mock_pypi_response("3.0.0")):
+            assert get_latest_version() == "3.0.0"
+        assert json.loads(cache_file.read_text(encoding="utf-8"))["version"] == "3.0.0"
+
     def test_fresh_fetch_preserves_other_release_prerelease_entries(
         self, cache_file
     ) -> None:
@@ -3482,6 +3500,11 @@ class TestGetSeenVersion:
     def test_corrupt_json_returns_none(self, state_file) -> None:
         """Corrupt state file -> None."""
         state_file.write_text("not json")
+        assert get_seen_version() is None
+
+    def test_non_utf8_state_returns_none(self, state_file) -> None:
+        """Non-UTF-8 state file -> None."""
+        state_file.write_bytes(b"\xff\xfe")
         assert get_seen_version() is None
 
 
