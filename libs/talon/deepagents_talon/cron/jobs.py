@@ -1669,7 +1669,11 @@ class CronJobStore:
             kept: list[CronJob] = []
             removed: list[CronJob] = []
             for job in self.list_jobs():
-                reference = job.last_run_at or job.created_at
+                reference = max(
+                    timestamp
+                    for timestamp in (job.created_at, job.last_run_at, job.claimed_at)
+                    if timestamp is not None
+                )
                 awaiting_recovery = job.occurrence_id is not None and job.claimed_at is not None
                 if (
                     not job.enabled

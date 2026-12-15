@@ -300,3 +300,63 @@ async def test_expired_paused_job_with_an_error_is_pruned_after_retention(tmp_pa
 
     store.prune_completed(retain_for=timedelta(days=1), now=NOON + timedelta(days=2))
     assert store.get_job(job.id) is None
+
+
+def test_interrupted_final_recurring_claim_uses_claimed_at_for_retention(tmp_path) -> None:
+    store = _store(tmp_path)
+    job = store.create_job(
+        prompt="monthly check",
+        schedule=CronSchedule.parse("every 60m"),
+        origin=ORIGIN,
+        repeat_times=2,
+        now=NOON - timedelta(days=40),
+    )
+    store.advance_next_run(job.id, now=NOON - timedelta(days=31))
+    store.mark_job_run(job.id, status="ok", now=NOON - timedelta(days=31))
+
+    # Final run is claimed, then interrupted before mark_job_run() records an outcome.
+    claimed = store.advance_next_run(job.id, now=NOON)
+    assert claimed is not None
+    assert claimed.claimed_at == NOON
+    assert not claimed.enabled
+    assert claimed.next_run_at is None
+    assert not store.discard_finished(now=NOON + timedelta(minutes=1))
+
+    # Must be retained for 30 days from claimed_at, not pruned via stale last_run_at.
+    assert not store.prune_completed(retain_for=timedelta(days=30), now=NOON + timedelta(days=29))
+    assert store.get_job(job.id) is not None
+
+    removed = store.prune_completed(retain_for=timedelta(days=30), now=NOON + timedelta(days=31))
+    assert [entry.id for entry in removed] == [job.id]
+    assert store.get_job(job.id) is None
+
+
+def test_interrupted_until_final_claim_without_prior_run_keeps_retention(tmp_path) -> None:
+    store = _store(tmp_path)
+    created_at = NOON - timedelta(days=40)
+    job = store.create_job(
+        prompt="bounded check",
+        schedule=CronSchedule.parse("every 60m"),
+        origin=ORIGIN,
+        until=NOON + timedelta(minutes=30),
+        now=created_at,
+    )
+    store.edit_job(
+        job.id,
+        origin=ORIGIN,
+        schedule=CronSchedule.parse("every 60m"),
+        now=NOON - timedelta(minutes=60),
+    )
+
+    claimed = store.advance_next_run(job.id, now=NOON)
+    assert claimed is not None
+    assert claimed.last_run_at is None
+    assert claimed.claimed_at == NOON
+    assert not claimed.enabled
+
+    assert not store.prune_completed(retain_for=timedelta(days=30), now=NOON + timedelta(minutes=1))
+    assert store.get_job(job.id) is not None
+
+    removed = store.prune_completed(retain_for=timedelta(days=30), now=NOON + timedelta(days=30))
+    assert [entry.id for entry in removed] == [job.id]
+    assert store.get_job(job.id) is None
