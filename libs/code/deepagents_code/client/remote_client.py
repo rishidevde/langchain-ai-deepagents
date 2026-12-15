@@ -1615,20 +1615,33 @@ def _convert_ai_message(data: dict[str, Any]) -> Any:  # noqa: ANN401
     tool_call_chunks = data.get("tool_call_chunks", [])
     tool_calls = data.get("tool_calls", [])
     usage_metadata = data.get("usage_metadata")
-    response_metadata = data.get("response_metadata", {})
+    response_metadata = data.get("response_metadata")
     additional_kwargs = data.get("additional_kwargs")
 
     kwargs: dict[str, Any] = {
-        "content": content,
+        "content": "" if content is None else content,
         "additional_kwargs": (
             additional_kwargs if isinstance(additional_kwargs, dict) else {}
         ),
         "id": data.get("id"),
-        "response_metadata": response_metadata,
+        "response_metadata": (
+            response_metadata if isinstance(response_metadata, dict) else {}
+        ),
         "chunk_position": data.get("chunk_position"),
     }
 
-    if tool_call_chunks:
+    chunk_dicts = (
+        [tc for tc in tool_call_chunks if isinstance(tc, dict)]
+        if isinstance(tool_call_chunks, list)
+        else []
+    )
+    call_dicts = (
+        [tc for tc in tool_calls if isinstance(tc, dict)]
+        if isinstance(tool_calls, list)
+        else []
+    )
+
+    if chunk_dicts:
         kwargs["tool_call_chunks"] = [
             {
                 "name": tc.get("name"),
@@ -1636,10 +1649,10 @@ def _convert_ai_message(data: dict[str, Any]) -> Any:  # noqa: ANN401
                 "id": tc.get("id"),
                 "index": tc.get("index", i),
             }
-            for i, tc in enumerate(tool_call_chunks)
+            for i, tc in enumerate(chunk_dicts)
         ]
-    elif tool_calls:
-        has_str_args = any(isinstance(tc.get("args"), str) for tc in tool_calls)
+    elif call_dicts:
+        has_str_args = any(isinstance(tc.get("args"), str) for tc in call_dicts)
         if has_str_args:
             kwargs["tool_call_chunks"] = [
                 {
@@ -1648,10 +1661,10 @@ def _convert_ai_message(data: dict[str, Any]) -> Any:  # noqa: ANN401
                     "id": tc.get("id"),
                     "index": i,
                 }
-                for i, tc in enumerate(tool_calls)
+                for i, tc in enumerate(call_dicts)
             ]
         else:
-            kwargs["tool_calls"] = tool_calls
+            kwargs["tool_calls"] = call_dicts
 
     try:
         chunk = AIMessageChunk(**kwargs)
@@ -1663,7 +1676,7 @@ def _convert_ai_message(data: dict[str, Any]) -> Any:  # noqa: ANN401
         )
         return None
 
-    if usage_metadata:
+    if isinstance(usage_metadata, dict) and usage_metadata:
         chunk.usage_metadata = usage_metadata
     return chunk
 

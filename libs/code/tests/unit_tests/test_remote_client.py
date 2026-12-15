@@ -214,6 +214,30 @@ class TestConvertMessageData:
         assert isinstance(msg, ToolMessage)
         assert msg.additional_kwargs == {}
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"type": "ai", "content": "hi", "tool_calls": [None]},
+            {"type": "ai", "content": "hi", "tool_calls": "not-a-list"},
+            {"type": "ai", "content": "hi", "tool_call_chunks": [None, "bad"]},
+            {"type": "ai", "content": "hi", "tool_call_chunks": "not-a-list"},
+            {"type": "ai", "content": "hi", "response_metadata": None},
+            {"type": "ai", "content": "hi", "response_metadata": "not-a-dict"},
+            {"type": "ai", "content": None, "response_metadata": None},
+            {"type": "ai", "content": "hi", "usage_metadata": "not-a-dict"},
+        ],
+    )
+    def test_ai_message_survives_malformed_optional_fields(
+        self, payload: dict[str, Any]
+    ) -> None:
+        """Non-dict tool calls, chunks, or metadata do not crash or drop AI text."""
+        msg = _convert_message_data(payload)
+        assert isinstance(msg, AIMessageChunk)
+        expected_content = "" if payload["content"] is None else payload["content"]
+        assert msg.content == expected_content
+        assert msg.response_metadata == {}
+        assert msg.usage_metadata is None
+
 
 # ---------------------------------------------------------------------------
 # _convert_interrupts
