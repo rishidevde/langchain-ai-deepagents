@@ -131,6 +131,54 @@ def test_mcp_timeout_rejects_scoped_environment_override(
         assert os.environ.get(_env_vars.MCP_TOOL_TIMEOUT) == process_value
 
 
+@pytest.mark.parametrize("process_value", [None, "45", "901"])
+@pytest.mark.parametrize("managed_value", [None, 901.0])
+def test_auto_classifier_timeout_rejects_scoped_environment_override(
+    monkeypatch: pytest.MonkeyPatch,
+    process_value: str | None,
+    managed_value: float | None,
+) -> None:
+    """A rejected workspace override reveals TOML without changing the process."""
+    from deepagents_code.config import active_environment, use_environment
+    from deepagents_code.config_manifest import (
+        resolve_auto_classifier_timeout_with_source,
+    )
+
+    if process_value is None:
+        monkeypatch.delenv(_env_vars.AUTO_CLASSIFIER_TIMEOUT, raising=False)
+    else:
+        monkeypatch.setenv(_env_vars.AUTO_CLASSIFIER_TIMEOUT, process_value)
+    managed = (
+        {}
+        if managed_value is None
+        else {"models": {"auto_classifier_timeout": managed_value}}
+    )
+    with use_environment({_env_vars.AUTO_CLASSIFIER_TIMEOUT: "901"}):
+        assert resolve_auto_classifier_timeout_with_source(
+            toml_data={"models": {"auto_classifier_timeout": 42.0}},
+            managed_toml_data=managed,
+        ) == (pytest.approx(42.0), "config.toml")
+        assert active_environment()[_env_vars.AUTO_CLASSIFIER_TIMEOUT] == "901"
+        assert os.environ.get(_env_vars.AUTO_CLASSIFIER_TIMEOUT) == process_value
+
+
+def test_auto_classifier_timeout_accepts_scoped_environment_override() -> None:
+    """A valid workspace override still outranks config.toml."""
+    from deepagents_code.config import use_environment
+    from deepagents_code.config_manifest import (
+        resolve_auto_classifier_timeout_with_source,
+    )
+
+    with use_environment({_env_vars.AUTO_CLASSIFIER_TIMEOUT: "60"}):
+        assert resolve_auto_classifier_timeout_with_source(
+            toml_data={"models": {"auto_classifier_timeout": 42.0}},
+            managed_toml_data={},
+        ) == (
+            pytest.approx(60.0),
+            f"env ({_env_vars.AUTO_CLASSIFIER_TIMEOUT})",
+        )
+
+
 @pytest.mark.parametrize("invalid", [0, 901, "nan", "inf", "invalid"])
 def test_mcp_timeout_falls_back_through_all_rejected_sources(
     monkeypatch: pytest.MonkeyPatch, invalid: int | str

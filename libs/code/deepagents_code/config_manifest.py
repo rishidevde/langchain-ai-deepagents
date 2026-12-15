@@ -1541,44 +1541,23 @@ def resolve_auto_classifier_timeout_with_source(
             an out-of-range layer is discarded in favor of the next one, so the
             returned source never credits a rejected layer.
     """
-    data = toml_data
     option = get_option("models.auto_classifier_timeout")
     if option is None:
         return AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT, "default"
 
-    resolved = _resolve_option(
-        option,
-        toml_data=data,
+    resolver = _resolver_for_option_sources(
+        toml_data=toml_data,
         managed_toml_data=managed_toml_data,
     )
-    _emit_ranked_diagnostics(option, resolved)
-    value, source = resolved.value, _ranked_source(resolved)
-    if _is_valid_auto_classifier_timeout(value):
-        return value, source
-
-    from deepagents_code.configuration.service import managed_decided
-
-    managed_rejected = managed_decided(source)
-    if managed_rejected:
-        logger.warning(
-            "Ignoring managed auto_classifier_timeout %r (expected seconds in "
-            "[%g, %g]); falling through to the next config source",
-            value,
-            AUTO_CLASSIFIER_TIMEOUT_FLOOR,
-            AUTO_CLASSIFIER_TIMEOUT_CEILING,
-        )
-        resolved = _resolve_option_without_managed(option, toml_data=data)
+    excluded: set[int] = set()
+    while True:
+        resolved = resolver.get_without_ranks(option, excluded)
         _emit_ranked_diagnostics(option, resolved)
         value, source = resolved.value, _ranked_source(resolved)
         if _is_valid_auto_classifier_timeout(value):
             return value, source
-
-    # Invalid higher-precedence values must fall through instead of jumping
-    # straight to the default. Hide the rejected env var and re-resolve so
-    # `config.toml` and then the typed default still apply, mirroring
-    # `resolve_recursion_limit`.
-    if source.startswith("env (") and source.endswith(")"):
-        env_name = source[len("env (") : -1]
+        if source == "default" or not resolved.ranks:
+            return AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT, "default"
         logger.warning(
             "Ignoring %s auto_classifier_timeout %r (expected seconds in "
             "[%g, %g]); falling through to the next config source",
@@ -1587,45 +1566,9 @@ def resolve_auto_classifier_timeout_with_source(
             AUTO_CLASSIFIER_TIMEOUT_FLOOR,
             AUTO_CLASSIFIER_TIMEOUT_CEILING,
         )
-        previous = os.environ.pop(env_name, None)
-        if previous is None:
-            # The name reconstructed from `source` is not the key the resolver
-            # read, so re-resolving would see the same rejected value and recurse
-            # forever. Unreachable today (the source label is built from the
-            # environ key), but this runs on the startup path where a
-            # `RecursionError` would surface only as an opaque launch failure.
-            logger.warning(
-                "Unexpected auto_classifier_timeout env source %r; using %g",
-                source,
-                AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT,
-            )
-            return AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT, "default"
-        try:
-            if managed_rejected:
-                resolved = _resolve_option_without_managed(option, toml_data=data)
-                _emit_ranked_diagnostics(option, resolved)
-                value, source = resolved.value, _ranked_source(resolved)
-                if _is_valid_auto_classifier_timeout(value):
-                    return value, source
-            else:
-                return resolve_auto_classifier_timeout_with_source(
-                    toml_data=data,
-                    managed_toml_data=managed_toml_data,
-                )
-        finally:
-            os.environ[env_name] = previous
-
-    if source != "default":
-        logger.warning(
-            "Ignoring %s auto_classifier_timeout %r (expected seconds in "
-            "[%g, %g]); using %g",
-            source,
-            value,
-            AUTO_CLASSIFIER_TIMEOUT_FLOOR,
-            AUTO_CLASSIFIER_TIMEOUT_CEILING,
-            AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT,
-        )
-    return AUTO_CLASSIFIER_TIMEOUT_SECONDS_DEFAULT, "default"
+        # Exclude the rejected provider from this read, preserving the active
+        # workspace environment and the resolver's pinned file snapshots.
+        excluded.update(resolved.ranks)
 
 
 def resolve_auto_classifier_timeout(
