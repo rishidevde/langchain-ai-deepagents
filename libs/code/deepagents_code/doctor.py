@@ -335,11 +335,16 @@ def _sanitize_endpoint(endpoint: str) -> str:
         The endpoint origin when parseable, otherwise a generic configured
         marker that does not include user-controlled URL contents.
     """
-    parsed = urlsplit(endpoint.strip())
-    if not parsed.scheme or not parsed.hostname:
+    try:
+        parsed = urlsplit(endpoint.strip())
+        host = parsed.hostname
+    except ValueError:
+        # urlsplit raises on bracket-malformed IPv6 (e.g. `http://[::1`);
+        # degrade to the generic marker rather than crashing `dcode doctor`.
+        return "(custom endpoint configured)"
+    if not parsed.scheme or not host:
         return "(custom endpoint configured)"
 
-    host = parsed.hostname
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
 

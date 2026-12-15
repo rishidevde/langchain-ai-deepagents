@@ -317,6 +317,18 @@ class TestCollectTracing:
         labels = {item.label: item.value for item in section.items}
         assert labels["Gateway"] == "unknown"
 
+    def test_malformed_ipv6_endpoint_degrades_without_crashing(self) -> None:
+        """A bracket-malformed IPv6 endpoint redacts safely instead of raising."""
+        section = self._section(
+            enabled=True,
+            has_credentials=False,
+            endpoint="https://user:secret@[::1/trace?api_key=secret-token",
+        )
+        labels = {item.label: item.value for item in section.items}
+        assert labels["Endpoint"] == "(custom endpoint configured)"
+        assert labels["Gateway"] == "unknown"
+        assert "secret" not in labels["Endpoint"]
+
     def test_gateway_no_when_replica_endpoint_is_self_hosted(self) -> None:
         """A self-hosted replica target counts even with no primary endpoint."""
         section = self._section(
