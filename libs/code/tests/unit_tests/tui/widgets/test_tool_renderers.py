@@ -49,6 +49,40 @@ def test_write_renderer_falls_back_to_str_for_unserializable_content() -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw_path", "expected_path", "expected_ext"),
+    [
+        (None, "", "text"),
+        (123, "123", "text"),
+        (["a.py"], "['a.py']", "py']"),
+    ],
+)
+def test_write_renderer_coerces_non_string_file_path(
+    raw_path: object, expected_path: str, expected_ext: str
+) -> None:
+    widget_class, data = get_renderer("write_file").get_approval_widget(
+        {"file_path": raw_path, "content": "hello"}
+    )
+
+    assert widget_class is WriteFileApprovalWidget
+    assert data["file_path"] == expected_path
+    assert data["file_extension"] == expected_ext
+    widgets = list(widget_class(data).compose())
+    assert widgets
+
+
+@pytest.mark.parametrize("raw_path", [None, 123, ["a.py"]])
+def test_edit_renderer_coerces_non_string_file_path(raw_path: object) -> None:
+    widget_class, data = get_renderer("edit_file").get_approval_widget(
+        {"file_path": raw_path, "old_string": "a", "new_string": "b"}
+    )
+
+    assert widget_class is EditFileApprovalWidget
+    assert isinstance(data["file_path"], str)
+    widgets = list(widget_class(data).compose())
+    assert widgets
+
+
+@pytest.mark.parametrize(
     "file_path",
     [".env", "/home/user/project/.env", "config/.env.local"],
 )

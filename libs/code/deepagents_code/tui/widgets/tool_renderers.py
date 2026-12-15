@@ -25,6 +25,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _coerce_file_path(tool_args: dict[str, Any]) -> str:
+    """Coerce `file_path` from tool arguments to a string safely.
+
+    Returns:
+        String representation of `file_path`, or `""` when missing or `None`.
+    """
+    raw_path = tool_args.get("file_path")
+    if isinstance(raw_path, str):
+        return raw_path
+    return "" if raw_path is None else str(raw_path)
+
+
 class ToolRenderer:
     """Strategy for building a tool's HITL approval widget.
 
@@ -60,7 +72,7 @@ class WriteFileRenderer(ToolRenderer):
         assistant_id: str | None = None,  # noqa: ARG004
     ) -> tuple[type[ToolApprovalWidget], dict[str, Any]]:
         # Extract file extension for syntax highlighting
-        file_path = tool_args.get("file_path", "")
+        file_path = _coerce_file_path(tool_args)
         content = format_display_content(tool_args.get("content", ""))
 
         # Get file extension
@@ -137,7 +149,7 @@ class EditFileRenderer(ToolRenderer):
         tool_args: dict[str, Any],
         assistant_id: str | None = None,
     ) -> tuple[type[ToolApprovalWidget], dict[str, Any]]:
-        file_path = tool_args.get("file_path", "")
+        file_path = _coerce_file_path(tool_args)
         old_arg = tool_args.get("old_string", "")
         new_arg = tool_args.get("new_string", "")
 
