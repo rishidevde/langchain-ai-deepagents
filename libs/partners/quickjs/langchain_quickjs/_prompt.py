@@ -598,6 +598,11 @@ _TOOL_BLOCKS_LOCK = threading.Lock()
 _MAX_TOOL_BLOCKS = 256
 
 
+def _escape_jsdoc(text: str) -> str:
+    """Neutralize `*/` sequences so descriptions cannot close JSDoc comments."""
+    return text.replace("*/", "*\\/")
+
+
 def _render_tool_block(tool: BaseTool) -> str:
     key = _tool_block_key(tool)
     if key is not None:
@@ -610,9 +615,8 @@ def _render_tool_block(tool: BaseTool) -> str:
         _safe_json_schema(tool),
         return_type=_render_return_type(tool),
     )
-    description = (
-        (tool.description or "").strip().splitlines()[0] if tool.description else ""
-    )
+    lines = (tool.description or "").strip().splitlines()
+    description = _escape_jsdoc(lines[0]) if lines else ""
     block = f"/** {description} */\n{signature}"
     if key is not None:
         with _TOOL_BLOCKS_LOCK:
@@ -670,7 +674,11 @@ def _render_signature(
         optional = "" if key in required else "?"
         type_str = _json_schema_to_ts(prop)
         desc = prop.get("description") if isinstance(prop, dict) else None
-        prefix = f"/**\n *{desc}\n */ " if desc else ""
+        prefix = (
+            f"/**\n * {_escape_jsdoc(desc)}\n */ "
+            if isinstance(desc, str) and desc
+            else ""
+        )
         fields.append(f"  {prefix}{key}{optional}: {type_str};")
     body = "\n".join(fields) if fields else ""
     if not body:

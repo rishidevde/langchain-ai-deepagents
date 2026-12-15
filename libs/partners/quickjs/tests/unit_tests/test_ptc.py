@@ -316,6 +316,38 @@ def test_render_ptc_prompt_uses_signatures() -> None:
     assert "Who to greet" in prompt
 
 
+def test_render_ptc_prompt_escapes_jsdoc_closing_sequences() -> None:
+    class _GlobInput(BaseModel):
+        pattern: str = Field(description="Glob pattern like **/*.py")
+        root: str = Field(description="/workspace root path")
+
+    glob_tool = StructuredTool.from_function(
+        name="glob_files",
+        description="Find files matching **/*.py in the workspace.",
+        func=lambda pattern, root: [pattern, root],
+        args_schema=_GlobInput,
+    )
+
+    prompt = render_ptc_prompt([glob_tool])
+    ts_block = prompt.rsplit("```typescript\n", 1)[1]
+
+    assert "*/.py" not in ts_block
+    assert "*/workspace" not in ts_block
+    assert "/** Find files matching **\\/*.py in the workspace. */" in ts_block
+    assert "* Glob pattern like **\\/*.py" in ts_block
+    assert "* /workspace root path" in ts_block
+
+
+def test_render_ptc_prompt_handles_whitespace_only_description() -> None:
+    tool = StructuredTool.from_function(
+        name="blank_desc",
+        description="   \n  ",
+        func=lambda: "ok",
+    )
+    prompt = render_ptc_prompt([tool])
+    assert "/**  */\ntools.blankDesc(" in prompt
+
+
 def test_render_ptc_prompt_rejects_invalid_js_identifiers() -> None:
     with pytest.raises(ValueError, match="cannot be exposed as JavaScript identifier"):
         render_ptc_prompt([_echo_tool("123bad")])
