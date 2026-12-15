@@ -269,6 +269,30 @@ class TestSkillTrustStoreRobustness:
         store = tmp_path / "skill_trust.json"
         assert list_trusted_skill_dirs(store_path=store, strict=True) == []
 
+    def test_non_utf8_store_fails_closed_without_overwrite(
+        self, tmp_path: Path
+    ) -> None:
+        """A mis-encoded store degrades to nothing trusted and is not clobbered."""
+        store = tmp_path / "skill_trust.json"
+        raw = b'{"version": 1, "dirs": {"\xff\xfe": {}}}'
+        store.write_bytes(raw)
+        target = tmp_path / "shared"
+        target.mkdir()
+
+        assert list_trusted_skill_dirs(store_path=store) == []
+        assert load_trusted_skill_dirs(store_path=store) == []
+        assert not is_skill_dir_trusted(target, store_path=store)
+        assert not trust_skill_dir(target, store_path=store)
+        assert revoke_skill_dir_trust(target, store_path=store) is RevokeResult.ERROR
+        assert store.read_bytes() == raw
+
+    def test_list_strict_surfaces_non_utf8_store(self, tmp_path: Path) -> None:
+        """The audit path surfaces a mis-encoded store instead of hiding it."""
+        store = tmp_path / "skill_trust.json"
+        store.write_bytes(b"\xff")
+        with pytest.raises(UnicodeDecodeError):
+            list_trusted_skill_dirs(store_path=store, strict=True)
+
     def test_newer_schema_version_is_refused(self, tmp_path: Path) -> None:
         """A store written by a newer build is not partially read.
 

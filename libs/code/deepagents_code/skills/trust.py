@@ -167,6 +167,8 @@ def _load_store(store_path: Path, *, strict: bool = False) -> dict[str, Any]:
         OSError: When `strict` and an existing store cannot be read.
         json.JSONDecodeError: When `strict` and an existing store is not valid
             JSON.
+        UnicodeDecodeError: When `strict` and an existing store is not valid
+            UTF-8.
         ValueError: When `strict` and the store's top-level value is not a JSON
             object, or its `version` is unrecognized (non-integer, or newer than
             this build understands).
@@ -177,7 +179,7 @@ def _load_store(store_path: Path, *, strict: bool = False) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(store_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         if strict:
             raise
         # A corrupt store silently drops every prior approval and forces a
