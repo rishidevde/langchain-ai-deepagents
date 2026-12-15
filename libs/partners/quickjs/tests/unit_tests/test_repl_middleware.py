@@ -31,6 +31,7 @@ from langchain_quickjs import CodeInterpreterMiddleware
 from langchain_quickjs._format import format_outcome
 from langchain_quickjs._repl import (
     _DEFAULT_MAX_SUBAGENT_CONCURRENCY,
+    EvalOutcome,
     _clear_exception_references,
     _Registry,
     _Slot,
@@ -456,6 +457,29 @@ def test_runtime_throw_becomes_error_block(repl: _Slot) -> None:
     formatted = format_outcome(outcome, max_result_chars=1000)
     assert '<error type="TypeError">' in formatted
     assert "bad" in formatted
+
+
+def test_error_type_with_quotes_is_attribute_escaped(repl: _Slot) -> None:
+    outcome = repl.eval_sync(
+        'const e = new Error("boom"); e.name = \'X" injected="1\'; throw e;'
+    )
+    formatted = format_outcome(outcome, max_result_chars=1000)
+    assert formatted.startswith('<error type="X&quot; injected=&quot;1">')
+    assert '<error type="X" injected="1">' not in formatted
+
+
+def test_format_outcome_escapes_quotes_in_attributes_only() -> None:
+    error_xml = format_outcome(
+        EvalOutcome(error_type='A&B"C<D>', error_message='msg "quoted"'),
+        max_result_chars=1000,
+    )
+    assert error_xml == '<error type="A&amp;B&quot;C&lt;D&gt;">msg "quoted"</error>'
+
+    result_xml = format_outcome(
+        EvalOutcome(result='"ok"', result_kind='custom"kind'),
+        max_result_chars=1000,
+    )
+    assert result_xml == '<result kind="custom&quot;kind">"ok"</result>'
 
 
 def test_syntax_error_surfaces(repl: _Slot) -> None:
