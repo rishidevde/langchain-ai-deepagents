@@ -2023,7 +2023,17 @@ def _is_valid_cli_recursion_limit(value: object) -> TypeIs[int]:
 def _inherited_langgraph_recursion_limit() -> int | None:
     """Return LangGraph's environment default when one is configured."""
     raw = os.environ.get(_LANGGRAPH_DEFAULT_RECURSION_LIMIT_ENV)
-    return int(raw) if raw is not None else None
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning(
+            "Ignoring invalid %s value %r; expected an integer",
+            _LANGGRAPH_DEFAULT_RECURSION_LIMIT_ENV,
+            raw,
+        )
+        return None
 
 
 def resolve_recursion_limit(

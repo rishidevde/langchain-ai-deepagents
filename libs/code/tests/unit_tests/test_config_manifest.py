@@ -2168,6 +2168,23 @@ def test_resolve_recursion_limit_inherits_langgraph_env(
     assert resolve_recursion_limit(toml_data={}) == 12_000
 
 
+@pytest.mark.parametrize("raw", ["not-an-int", ""])
+def test_resolve_recursion_limit_ignores_invalid_langgraph_env(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raw: str
+) -> None:
+    """A malformed upstream env default falls through to no limit."""
+    from deepagents_code.config_manifest import resolve_recursion_limit
+
+    monkeypatch.delenv(_env_vars.RECURSION_LIMIT, raising=False)
+    monkeypatch.setenv("LANGGRAPH_DEFAULT_RECURSION_LIMIT", raw)
+    with caplog.at_level(logging.WARNING, logger="deepagents_code.config_manifest"):
+        assert resolve_recursion_limit(toml_data={}, managed_toml_data={}) is None
+    assert any(
+        "Ignoring invalid LANGGRAPH_DEFAULT_RECURSION_LIMIT" in record.getMessage()
+        for record in caplog.records
+    )
+
+
 def test_whitespace_env_is_ignored_with_a_warning(monkeypatch, caplog) -> None:
     """A whitespace-only env value falls through and says so.
 
