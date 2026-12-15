@@ -3857,13 +3857,16 @@ class ToolCallMessage(Vertical):
         """
         # Handle web_search results
         if "results" in data:
-            return self._format_web_search_results(
-                data.get("results", []), is_preview=is_preview
-            )
+            results = data["results"]
+            if results is None or isinstance(results, list):
+                return self._format_web_search_results(
+                    results or [], is_preview=is_preview
+                )
 
         # Handle fetch_url response
-        if "markdown_content" in data:
-            lines = data["markdown_content"].split("\n")
+        markdown_content = data.get("markdown_content")
+        if isinstance(markdown_content, str):
+            lines = markdown_content.split("\n")
             return self._format_lines_output(lines, is_preview=is_preview)
 
         # Generic dict - show key fields
@@ -3895,14 +3898,17 @@ class ToolCallMessage(Vertical):
         parts: list[Content] = []
         max_results = 3 if is_preview else len(results)
         for r in results[:max_results]:
-            title = r.get("title", "")
-            url = r.get("url", "")
-            parts.extend(
-                [
-                    Content.styled(f"  {title}", "bold"),
-                    Content.styled(f"  {url}", "dim"),
-                ]
-            )
+            if isinstance(r, dict):
+                title = str(r.get("title") or "")
+                url = str(r.get("url") or "")
+                parts.extend(
+                    [
+                        Content.styled(f"  {title}", "bold"),
+                        Content.styled(f"  {url}", "dim"),
+                    ]
+                )
+            else:
+                parts.append(Content(f"  {r}"))
         truncation = None
         if is_preview and len(results) > max_results:
             truncation = f"{len(results) - max_results} more results"

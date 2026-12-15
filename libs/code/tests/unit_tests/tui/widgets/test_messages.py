@@ -1,6 +1,7 @@
 """Unit tests for message widgets markup safety."""
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from time import time
@@ -4972,3 +4973,38 @@ class TestCaveatedRowsLeaveTheGroup:
             assert applied is True
             assert tool.has_display_caveat is True
             assert tool._output.startswith("could not be shown")
+
+
+class TestWebToolOutputFormatting:
+    """Malformed `web_search` and `fetch_url` payloads degrade without crashing."""
+
+    @pytest.mark.parametrize(
+        ("tool_name", "payload", "expected_fragment"),
+        [
+            ("fetch_url", {"markdown_content": None}, "markdown_content: None"),
+            ("fetch_url", {"markdown_content": 123}, "markdown_content: 123"),
+            ("fetch_url", {"markdown_content": "hello\nworld"}, "hello\nworld"),
+            ("web_search", {"results": None}, "No results"),
+            ("web_search", {"results": "rate limited"}, "results: rate limited"),
+            ("web_search", {"results": {"error": "429"}}, "results: {'error': '429'}"),
+            (
+                "web_search",
+                {"results": ["https://example.com"]},
+                "https://example.com",
+            ),
+            (
+                "web_search",
+                {"results": [{"title": "Example", "url": "https://example.com"}]},
+                "Example",
+            ),
+        ],
+    )
+    def test_format_web_output_handles_malformed_and_valid_payloads(
+        self,
+        tool_name: str,
+        payload: dict[str, object],
+        expected_fragment: str,
+    ) -> None:
+        msg = ToolCallMessage(tool_name, {})
+        formatted = msg._format_output(json.dumps(payload), is_preview=False)
+        assert expected_fragment in formatted.content.plain
